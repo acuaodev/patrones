@@ -1,0 +1,145 @@
+@startuml Diagrama de Flujo - Sistema de Contratos
+!theme plain
+skinparam activityFontSize 12
+skinparam activityArrowFontSize 11
+
+title Flujo de Creación de Contrato
+
+start
+
+:Cliente realiza petición HTTP POST /contratos;
+
+partition "Autenticación (Decorator)" {
+    :Extraer token JWT del header Authorization;
+    
+    if (Token válido?) then (Sí)
+        :Validar token con JWTManager;
+        :Obtener usuario_id del payload;
+        :Consultar Usuario en BD;
+        
+        if (Usuario existe y está activo?) then (Sí)
+            :Cargar datos del Usuario;
+        else (No)
+            #Pink:Retornar 401 Unauthorized;
+            stop
+        endif
+    else (No)
+        #Pink:Retornar 401 Unauthorized;
+        stop
+    endif
+    
+    if (Usuario tiene rol vendedor o supervisor?) then (Sí)
+        :Continuar con la operación;
+    else (No)
+        #Pink:Retornar 403 Forbidden;
+        stop
+    endif
+}
+
+partition "Validación de Datos" {
+    :Recibir payload del contrato;
+    :Validar esquema con Pydantic;
+    
+    if (Datos válidos?) then (Sí)
+        :Continuar;
+    else (No)
+        #Pink:Retornar 422 Validation Error;
+        stop
+    endif
+}
+
+partition "Consulta de Plan" {
+    :Obtener plan_id del payload;
+    :PlanesRepository.get(plan_id);
+    
+    if (Plan existe y está activo?) then (Sí)
+        :Cargar datos del Plan;
+    else (No)
+        #Pink:Retornar 404 Plan no encontrado;
+        stop
+    endif
+}
+
+partition "Patrón Strategy - Validación" {
+    :StrategySelector.for_plan(plan);
+    
+    if (Plan es Previsión Exequial?) then (Sí)
+        :Usar PrevisionExequialValidation;
+        :Validar beneficiarios;
+        :Validar max_beneficiarios;
+        :Validar precio_final >= precio_base;
+    else (No - Bienes y Servicios)
+        :Usar BienesServiciosValidation;
+        :Validar que NO tenga beneficiarios;
+        :Validar fecha_firma obligatoria;
+        :Validar cuotas;
+        :Validar precio_final >= precio_base;
+    endif
+    
+    if (Validación exitosa?) then (Sí)
+        :Continuar;
+    else (No)
+        #Pink:Retornar 400 Bad Request con detalle;
+        stop
+    endif
+}
+
+partition "Patrón Factory - Creación" {
+    :ContratoFactory.build(payload, plan, vendedor);
+    
+    if (Plan es Previsión Exequial?) then (Sí)
+        :PrevisionExequialCreator.build();
+        :Crear Contrato;
+        :Crear Beneficiarios asociados;
+    else (No - Bienes y Servicios)
+        :BienesServiciosCreator.build();
+        :Crear Contrato sin beneficiarios;
+    endif
+    
+    :Asignar estado = "pendiente";
+    :Asignar vendedor_id = usuario actual;
+}
+
+partition "Persistencia (Repository)" {
+    :ContratoRepository.save(contrato);
+    :Iniciar transacción en BD;
+    :Guardar Contrato;
+    :Guardar Beneficiarios (si aplica);
+    :Commit de transacción;
+    
+    if (Guardado exitoso?) then (Sí)
+        :Contrato creado con ID;
+    else (No)
+        #Pink:Rollback de transacción;
+        #Pink:Retornar 500 Internal Server Error;
+        stop
+    endif
+}
+
+partition "Patrón Observer - Notificaciones" {
+    :NotificationSubject.notify("contrato_creado", data);
+    
+    fork
+        :ConsoleObserver.update();
+        :Imprimir en consola;
+        :Registrar en audit_logger;
+    fork again
+        :EmailObserver.update();
+        if (Email del cliente existe?) then (Sí)
+            :Enviar email de confirmación;
+            :Registrar envío en audit_logger;
+        endif
+    fork again
+        :SMSObserver.update();
+        if (Teléfono del cliente existe?) then (Sí)
+            :Enviar SMS de confirmación;
+            :Registrar envío en audit_logger;
+        endif
+    end fork
+}
+
+#LightGreen:Retornar 201 Created con datos del contrato;
+
+stop
+
+@enduml

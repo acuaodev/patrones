@@ -1,0 +1,367 @@
+@startuml Diagrama de Clases - Sistema de Contratos
+!theme plain
+skinparam classAttributeIconSize 0
+skinparam classFontStyle bold
+skinparam packageStyle rectangle
+
+' ============================================
+' PATRÓN SINGLETON
+' ============================================
+package "Database (Singleton)" <<Rectangle>> {
+    class DatabaseManager <<Singleton>> {
+        - {static} _instance: DatabaseManager
+        - _engine: Engine
+        - _session_factory: SessionMaker
+        --
+        + {static} __new__(): DatabaseManager
+        - _initialize(): void
+        + get_engine(): Engine
+        + get_session(): Session
+        + create_tables(): void
+    }
+    
+    note right of DatabaseManager
+        **PATRÓN SINGLETON**
+        Garantiza una única instancia
+        de conexión a la base de datos
+    end note
+}
+
+' ============================================
+' MODELOS DE DOMINIO
+' ============================================
+package "Modelos de Dominio" <<Rectangle>> {
+    enum RolEnum {
+        vendedor
+        supervisor
+    }
+    
+    enum LineaNegocioEnum {
+        prevision_exequial
+        bienes_servicios
+    }
+    
+    enum ContratoEstadoEnum {
+        pendiente
+        aprobado
+        rechazado
+        anulado
+    }
+    
+    class Usuario {
+        + id: int
+        + nombre: str
+        + email: str
+        + password_hash: str
+        + rol: RolEnum
+        + activo: bool
+        + created_at: datetime
+        --
+        + contratos_creados: List[Contrato]
+        + contratos_supervisados: List[Contrato]
+        + clientes_creados: List[Cliente]
+    }
+    
+    class Cliente {
+        + id: int
+        + nombre: str
+        + documento: str
+        + email: str
+        + telefono: str
+        + direccion: str
+        + activo: bool
+        + creado_por_id: int
+        + created_at: datetime
+        --
+        + creado_por: Usuario
+        + contratos: List[Contrato]
+    }
+    
+    class Plan {
+        + id: int
+        + nombre: str
+        + linea_negocio: LineaNegocioEnum
+        + tipo_plan: str
+        + precio_base: float
+        + descripcion: str
+        + caracteristicas: JSON
+        + max_beneficiarios: int
+        + activo: bool
+        + created_at: datetime
+        --
+        + contratos: List[Contrato]
+    }
+    
+    class Contrato {
+        + id: int
+        + cliente_id: int
+        + plan_id: int
+        + vendedor_id: int
+        + supervisor_id: int
+        + estado: ContratoEstadoEnum
+        + precio_final: float
+        + fecha_firma: date
+        + observaciones: str
+        + created_at: datetime
+        --
+        + cliente: Cliente
+        + plan: Plan
+        + vendedor: Usuario
+        + supervisor: Usuario
+        + beneficiarios: List[Beneficiario]
+    }
+    
+    class Beneficiario {
+        + id: int
+        + contrato_id: int
+        + nombre: str
+        + documento: str
+        + parentesco: str
+        + created_at: datetime
+        --
+        + contrato: Contrato
+    }
+}
+
+' ============================================
+' PATRÓN REPOSITORY
+' ============================================
+package "Repository Pattern" <<Rectangle>> {
+    interface IRepository<T> {
+        + get(id: int): T
+        + list(): List[T]
+        + save(entity: T): T
+    }
+    
+    class ClienteRepository {
+        - _db: Session
+        --
+        + get(id: int): Cliente
+        + list(): List[Cliente]
+        + save(cliente: Cliente): Cliente
+        + find_by_documento(doc: str): Cliente
+    }
+    
+    class PlanesRepository {
+        - _db: Session
+        --
+        + get(id: int): Plan
+        + list(activo_only: bool): List[Plan]
+        + list_by_linea(linea: LineaNegocioEnum): List[Plan]
+        + get_by_tipo(tipo: str): Plan
+    }
+    
+    class ContratoRepository {
+        - _db: Session
+        --
+        + get(id: int): Contrato
+        + list(): List[Contrato]
+        + save(contrato: Contrato): Contrato
+        + update_estado(id: int, estado: ContratoEstadoEnum): Contrato
+    }
+    
+    note bottom of IRepository
+        **PATRÓN REPOSITORY**
+        Abstrae el acceso a datos
+        y desacopla la lógica de negocio
+    end note
+}
+
+' ============================================
+' PATRÓN FACTORY
+' ============================================
+package "Factory Pattern" <<Rectangle>> {
+    abstract class BaseContratoCreator {
+        + {abstract} build(payload: Dict, plan: Plan, vendedor: Usuario): Contrato
+    }
+    
+    class PrevisionExequialCreator {
+        + build(payload: Dict, plan: Plan, vendedor: Usuario): Contrato
+    }
+    
+    class BienesServiciosCreator {
+        + build(payload: Dict, plan: Plan, vendedor: Usuario): Contrato
+    }
+    
+    class ContratoFactory {
+        - {static} _creators: Dict[LineaNegocioEnum, BaseContratoCreator]
+        --
+        + {static} build(payload: Dict, plan: Plan, vendedor: Usuario): Contrato
+    }
+    
+    note right of ContratoFactory
+        **PATRÓN FACTORY**
+        Crea contratos según la
+        línea de negocio sin exponer
+        la lógica de creación
+    end note
+}
+
+' ============================================
+' PATRÓN STRATEGY
+' ============================================
+package "Strategy Pattern" <<Rectangle>> {
+    abstract class ValidationStrategy {
+        + {abstract} validate(payload: Dict, plan: Plan): void
+        # _validar_cliente(payload: Dict): void
+        # _validar_precio(payload: Dict, plan: Plan): void
+    }
+    
+    class PrevisionExequialValidation {
+        + validate(payload: Dict, plan: Plan): void
+        - _validar_beneficiario(beneficiario: Dict, idx: int, plan: Plan): void
+    }
+    
+    class BienesServiciosValidation {
+        + validate(payload: Dict, plan: Plan): void
+        - _validar_cuotas(payload: Dict, plan: Plan): void
+    }
+    
+    class StrategySelector {
+        - {static} _strategies: Dict[LineaNegocioEnum, ValidationStrategy]
+        --
+        + {static} for_plan(plan: Plan): ValidationStrategy
+        + {static} register_strategy(linea: LineaNegocioEnum, strategy: ValidationStrategy): void
+    }
+    
+    note bottom of ValidationStrategy
+        **PATRÓN STRATEGY**
+        Define familia de algoritmos
+        de validación intercambiables
+    end note
+}
+
+' ============================================
+' PATRÓN OBSERVER
+' ============================================
+package "Observer Pattern" <<Rectangle>> {
+    abstract class Observer {
+        + {abstract} update(event: str, data: Dict): void
+    }
+    
+    class NotificationSubject {
+        - _observers: List[Observer]
+        --
+        + attach(observer: Observer): void
+        + detach(observer: Observer): void
+        + notify(event: str, data: Dict): void
+    }
+    
+    class ConsoleObserver {
+        + update(event: str, data: Dict): void
+    }
+    
+    class EmailObserver {
+        + update(event: str, data: Dict): void
+    }
+    
+    class SMSObserver {
+        + update(event: str, data: Dict): void
+    }
+    
+    note right of NotificationSubject
+        **PATRÓN OBSERVER**
+        Notifica cambios a múltiples
+        observadores de forma desacoplada
+    end note
+}
+
+' ============================================
+' INYECCIÓN DE DEPENDENCIAS (FastAPI)
+' ============================================
+package "Dependency Injection" <<Rectangle>> {
+    class AuthDecorators {
+        + get_current_user(credentials, db): Usuario
+        + require_roles(roles): Callable
+        + require_vendedor: Callable
+        + require_supervisor: Callable
+        + require_vendedor_or_supervisor: Callable
+    }
+    
+    note bottom of AuthDecorators
+        **INYECCIÓN DE DEPENDENCIAS**
+        FastAPI Depends() inyecta
+        automáticamente las dependencias
+        (Session, Usuario actual, etc.)
+    end note
+}
+
+' ============================================
+' ROUTERS (Controladores)
+' ============================================
+package "API Routers" <<Rectangle>> {
+    class AuthRouter {
+        + login(credentials): Token
+        + register(user_data): Usuario
+    }
+    
+    class ClienteRouter {
+        + create_cliente(data, current_user): Cliente
+        + get_cliente(id, current_user): Cliente
+        + list_clientes(current_user): List[Cliente]
+    }
+    
+    class PlanesRouter {
+        + list_planes(linea, current_user): List[Plan]
+        + get_plan(id, current_user): Plan
+    }
+    
+    class ContratoRouter {
+        + create_contrato(data, current_user): Contrato
+        + get_contrato(id, current_user): Contrato
+        + update_estado(id, estado, current_user): Contrato
+    }
+}
+
+' ============================================
+' RELACIONES ENTRE MODELOS
+' ============================================
+Usuario "1" --> "0..*" Contrato : crea (vendedor)
+Usuario "0..1" --> "0..*" Contrato : supervisa
+Usuario "1" --> "0..*" Cliente : crea
+Cliente "1" --> "0..*" Contrato : tiene
+Plan "1" --> "0..*" Contrato : define
+Contrato "1" --> "0..*" Beneficiario : incluye
+Usuario --> RolEnum
+Plan --> LineaNegocioEnum
+Contrato --> ContratoEstadoEnum
+
+' ============================================
+' RELACIONES DE PATRONES
+' ============================================
+IRepository <|.. ClienteRepository
+IRepository <|.. PlanesRepository
+IRepository <|.. ContratoRepository
+
+BaseContratoCreator <|-- PrevisionExequialCreator
+BaseContratoCreator <|-- BienesServiciosCreator
+ContratoFactory --> BaseContratoCreator : usa
+ContratoFactory --> StrategySelector : valida con
+
+ValidationStrategy <|-- PrevisionExequialValidation
+ValidationStrategy <|-- BienesServiciosValidation
+StrategySelector --> ValidationStrategy : selecciona
+
+Observer <|-- ConsoleObserver
+Observer <|-- EmailObserver
+Observer <|-- SMSObserver
+NotificationSubject o-- Observer : notifica a
+
+' ============================================
+' RELACIONES CON ROUTERS
+' ============================================
+AuthRouter ..> DatabaseManager : usa
+ClienteRouter --> ClienteRepository : usa
+ClienteRouter ..> AuthDecorators : requiere auth
+PlanesRouter --> PlanesRepository : usa
+PlanesRouter ..> AuthDecorators : requiere auth
+ContratoRouter --> ContratoRepository : usa
+ContratoRouter --> ContratoFactory : crea con
+ContratoRouter --> NotificationSubject : notifica con
+ContratoRouter ..> AuthDecorators : requiere auth
+
+ClienteRepository --> DatabaseManager : obtiene sesión
+PlanesRepository --> DatabaseManager : obtiene sesión
+ContratoRepository --> DatabaseManager : obtiene sesión
+
+@enduml
